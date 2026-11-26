@@ -1,0 +1,163 @@
+from random import shuffle
+from time import time
+from src.AgentBase import AgentBase
+from src.Board import Board
+from src.Colour import Colour
+from src.Move import Move
+from agents.Group053.MCTSNode import MCTSNode
+
+#note should split up main body into more methods
+
+#can inherit from this and change simulate playout
+class MCTSAgent(AgentBase):
+    def __init__(self, colour: Colour):
+        super().__init__(colour)
+        #swap map from https://www.hexwiki.net/index.php/Openings_on_11_x_11
+        self.swapList = [
+            (0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (0, 7), (0, 8), (0, 9),
+            (1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8),
+            (2, 0), (2, 10),
+            (8, 0), (8, 10),
+            (9, 2), (9, 3), (9, 4), (9, 5), (9, 6), (9, 7), (9, 8), (9, 9), (9, 10),
+            (10, 1), (10, 2), (10, 3), (10, 4), (10, 5), (10, 6), (10, 7), (10, 8), (10, 9), (10, 10)
+        ]
+        self.emptyCells = {(x, y) for x in range(0, 11) for y in range(0, 11)}
+        #need to find a good value for timePerMove
+        #could maybe have it change as the game progresses
+        self.timePerMove = 8.0
+        self.rootNode: MCTSNode | None = None
+        self.startMove = Move(1, 2)
+
+    def make_move(self, turn: int, board: Board, opp_move: Move | None) -> Move:
+        moveStartTime = time()
+        #update emptyCells with opponent move
+        if opp_move is not None:
+            self.emptyCells.discard((opp_move.x, opp_move.y))
+        #hardcoded starting move
+        if turn == 1:
+            self.emptyCells.discard((self.startMove.x, self.startMove.y))
+            self.rootNode = MCTSNode(
+                move=self.startMove,
+                parent=None,
+                colour=self.colour,
+                untriedMoves=list(self.emptyCells)
+            )
+            return self.startMove
+        #checks opponent move against a list of swaps
+        if turn == 2:
+            oppMovePos = (opp_move.x, opp_move.y)
+            if oppMovePos not in self.swapList:
+                self.rootNode = MCTSNode(
+                    move=opp_move,
+                    parent=None,
+                    colour=self.colour,
+                    untriedMoves=list(self.emptyCells)
+                )
+                return Move(-1, -1)
+        #handles if opponent swapped
+        if opp_move.x == -1 and opp_move.y == -1:
+            self.rootNode = None
+        #advances root node based on opponent's move
+        if self.rootNode is not None and opp_move is not None and opp_move.x != -1:
+            matchingChild = None
+            for child in self.rootNode.children:
+                if child.move.x == opp_move.x and child.move.y == opp_move.y:
+                    matchingChild = child
+                    break
+            if matchingChild is not None:
+                self.rootNode = matchingChild
+                self.rootNode.parent = None
+            else:
+                self.rootNode = None
+        #ensure root node exists
+        if self.rootNode is None:
+            self.rootNode = MCTSNode(
+                move=opp_move,
+                parent=None,
+                colour=Colour.opposite(self.colour),
+                untriedMoves=list(self.emptyCells)
+            )
+        #could add moves to bypass using mcts
+        #e.g. forced win after connecting bridges
+        #could potentially force connect a bridge, if opponent blocked one side
+        #though would need to be careful, as may be more important to block something else
+
+        #to count how many simulations ran
+        numSimulations = 0
+        #should do parallel across the 8 cores
+        while time() - moveStartTime < self.timePerMove:
+            node = self.rootNode
+            simulatedBoard = self.cloneBoardState(board)
+            #selection
+            while node.isFullyExplored() and node.children:
+                node = node.selectBestChild()
+                simulatedBoard.set_tile_colour(node.move.x, node.move.y, node.colour)
+            #expansion
+            if node.untriedMoves and not simulatedBoard.has_ended(Colour.RED) and not simulatedBoard.has_ended(Colour.BLUE):
+                x, y = node.untriedMoves.pop()
+                nextColour = Colour.opposite(node.colour)
+                simulatedBoard.set_tile_colour(x, y, nextColour)
+                
+                remainingMoves = list(node.untriedMoves)
+                childNode = MCTSNode(
+                    move=Move(x, y),
+                    parent=node,
+                    colour=nextColour,
+                    untriedMoves=remainingMoves
+                )
+                node.children.append(childNode)
+                node = childNode
+            #simulation
+            #could try to increment by less for longer games
+            winner = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour))
+            #backpropagation
+            while node is not None:
+                node.visits += 1
+                if winner == node.colour:
+                    node.wins += 1
+                node = node.parent
+            numSimulations += 1
+        #saves num of simulations to a log
+        with open("simulations.log", "a") as f:
+            f.write(f"Turn: {turn}, Simulations: {numSimulations}, Time: {time() - moveStartTime}\n")
+
+        #return best move(node that is visited the most)
+        bestNode = max(self.rootNode.children, key= lambda c: c.visits)
+        bestMove = bestNode.move
+        self.rootNode = bestNode
+        self.rootNode.parent = None
+        self.emptyCells.discard((bestMove.x, bestMove.y))
+        return bestMove
+
+    #should do some benchmarking on this, could probably improve it
+    def cloneBoardState(self, board: Board) -> Board:
+        newBoard = Board(board_size=11)
+        for i in range(11):
+            for j in range(11):
+                newBoard.tiles[i][j].colour = board.tiles[i][j].colour
+        return newBoard
+
+    def simulatePlayout(self, board: Board, startColour: Colour) -> Colour:
+        #could try to make a better board win checker
+        if board.has_ended(Colour.RED):
+            return Colour.RED
+        if board.has_ended(Colour.BLUE):
+            return Colour.BLUE
+        
+        emptyCells = [
+            (tile.x, tile.y)
+            for row in board.tiles
+            for tile in row
+            if tile.colour is None
+        ]
+        shuffle(emptyCells)
+
+        colour = startColour
+        for x, y in emptyCells:
+            board.set_tile_colour(x, y, colour)
+            colour = Colour.opposite(colour)
+
+        if board.has_ended(Colour.RED):
+            return Colour.RED
+        if board.has_ended(Colour.BLUE):
+            return Colour.BLUE
