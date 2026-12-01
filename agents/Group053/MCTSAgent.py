@@ -5,6 +5,7 @@ from src.Board import Board
 from src.Colour import Colour
 from src.Move import Move
 from agents.Group053.MCTSNode import MCTSNode
+from agents.Group053.Heuristic import evaluate_board, rollout_policy
 
 #note should split up main body into more methods
 
@@ -137,27 +138,26 @@ class MCTSAgent(AgentBase):
                 newBoard.tiles[i][j].colour = board.tiles[i][j].colour
         return newBoard
 
-    def simulatePlayout(self, board: Board, startColour: Colour) -> Colour:
-        #could try to make a better board win checker
+    def simulatePlayout(
+    self, board: Board, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
         if board.has_ended(Colour.RED):
             return Colour.RED
         if board.has_ended(Colour.BLUE):
             return Colour.BLUE
-        
-        emptyCells = [
+
+        emptyCells = {
             (tile.x, tile.y)
             for row in board.tiles
             for tile in row
             if tile.colour is None
-        ]
-        shuffle(emptyCells)
+        }
 
         colour = startColour
-        for x, y in emptyCells:
+        while emptyCells:
+            x, y = rollout_policy(board, emptyCells, last_move, colour)
+            emptyCells.remove((x, y))
             board.set_tile_colour(x, y, colour)
+            last_move = (x, y)
             colour = Colour.opposite(colour)
 
-        if board.has_ended(Colour.RED):
-            return Colour.RED
-        if board.has_ended(Colour.BLUE):
-            return Colour.BLUE
+        return Colour.RED if board.has_ended(Colour.RED) else Colour.BLUE
