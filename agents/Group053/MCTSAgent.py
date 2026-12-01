@@ -99,7 +99,7 @@ class MCTSAgent(AgentBase):
                 nextColour = Colour.opposite(node.colour)
                 simulatedBoard.set_tile_colour(x, y, nextColour)
                 
-                remainingMoves = list(node.untriedMoves)
+                remainingMoves = list(node.untriedMoves) # bug
                 childNode = MCTSNode(
                     move=Move(x, y),
                     parent=node,
@@ -121,6 +121,11 @@ class MCTSAgent(AgentBase):
         #saves num of simulations to a log
         with open("simulations.log", "a") as f:
             f.write(f"Turn: {turn}, Simulations: {numSimulations}, Time: {time() - moveStartTime}\n")
+
+        if not self.rootNode.children:
+            x,y = self.emptyCells.pop()
+            self.rootNode = None
+            return Move(x,y)
 
         #return best move(node that is visited the most)
         bestNode = max(self.rootNode.children, key= lambda c: c.visits)
