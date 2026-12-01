@@ -1,4 +1,4 @@
-from random import shuffle
+from random import shuffle, choice
 from time import time
 from src.AgentBase import AgentBase
 from src.Board import Board
@@ -93,22 +93,29 @@ class MCTSAgent(AgentBase):
             while node.isFullyExplored() and node.children:
                 node = node.selectBestChild()
                 simulatedBoard.set_tile_colour(node.move.x, node.move.y, node.colour)
-            #expansion
+            # expansion
             if node.untriedMoves and not simulatedBoard.has_ended(Colour.RED) and not simulatedBoard.has_ended(Colour.BLUE):
                 x, y = node.untriedMoves.pop()
                 nextColour = Colour.opposite(node.colour)
                 simulatedBoard.set_tile_colour(x, y, nextColour)
-                
-                remainingMoves = list(node.untriedMoves) # bug
+
+                h = self.evaluate_node(simulatedBoard, nextColour)
+                remainingMoves = list(node.untriedMoves)
                 childNode = MCTSNode(
                     move=Move(x, y),
                     parent=node,
                     colour=nextColour,
-                    untriedMoves=remainingMoves
+                    untriedMoves=remainingMoves,
+                    heuristic=h,
                 )
                 node.children.append(childNode)
                 node = childNode
-            #simulation
+
+            # simulation
+            last_move = (node.move.x, node.move.y) if node.move is not None else None
+            winner = self.simulatePlayout(
+                simulatedBoard, Colour.opposite(node.colour), last_move=last_move
+            )
             #could try to increment by less for longer games
             winner = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour))
             #backpropagation
@@ -143,6 +150,28 @@ class MCTSAgent(AgentBase):
                 newBoard.tiles[i][j].colour = board.tiles[i][j].colour
         return newBoard
 
+    def evaluate_node(self, board: Board, colour: Colour) -> float:
+        return 0.5
+
+    def pick_rollout_move(
+        self,
+        board: Board,
+        empty_cells: set[tuple[int, int]],
+        last_move: tuple[int, int] | None,
+        colour: Colour,
+    ) -> tuple[int, int]:
+        return choice(tuple(empty_cells))
+
+    def pick_rollout_move(
+        self,
+        board: Board,
+        empty_cells: set[tuple[int, int]],
+        last_move: tuple[int, int] | None,
+        colour: Colour,
+    ) -> tuple[int, int]:
+        """Default: pure random rollout."""
+        return choice(tuple(empty_cells))
+
     def simulatePlayout(
     self, board: Board, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
         if board.has_ended(Colour.RED):
@@ -159,7 +188,7 @@ class MCTSAgent(AgentBase):
 
         colour = startColour
         while emptyCells:
-            x, y = rollout_policy(board, emptyCells, last_move, colour)
+            x, y = self.pick_rollout_move(board, emptyCells, last_move, colour)
             emptyCells.remove((x, y))
             board.set_tile_colour(x, y, colour)
             last_move = (x, y)
