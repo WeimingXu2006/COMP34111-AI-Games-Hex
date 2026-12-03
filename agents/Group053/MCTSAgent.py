@@ -1,4 +1,6 @@
 from random import shuffle, choice
+from concurrent import futures
+from threading import Lock
 from time import time
 from src.AgentBase import AgentBase
 from src.Board import Board
@@ -25,9 +27,11 @@ class MCTSAgent(AgentBase):
         self.emptyCells = {(x, y) for x in range(0, 11) for y in range(0, 11)}
         #need to find a good value for timePerMove
         #could maybe have it change as the game progresses
-        self.timePerMove = 8.0
+        self.timePerMove = 3.0
         self.rootNode: MCTSNode | None = None
         self.startMove = Move(1, 2)
+        self.numCores = 4
+        self.lock = Lock()
 
     def make_move(self, turn: int, board: Board, opp_move: Move | None) -> Move:
         moveStartTime = time()
@@ -83,51 +87,16 @@ class MCTSAgent(AgentBase):
         #could potentially force connect a bridge, if opponent blocked one side
         #though would need to be careful, as may be more important to block something else
 
-        #to count how many simulations ran
-        numSimulations = 0
-        #should do parallel across the 8 cores
-        while time() - moveStartTime < self.timePerMove:
-            node = self.rootNode
-            simulatedBoard = self.cloneBoardState(board)
-            #selection
-            while node.isFullyExplored() and node.children:
-                node = node.selectBestChild()
-                simulatedBoard.set_tile_colour(node.move.x, node.move.y, node.colour)
-            # expansion
-            if node.untriedMoves and not simulatedBoard.has_ended(Colour.RED) and not simulatedBoard.has_ended(Colour.BLUE):
-                x, y = node.untriedMoves.pop()
-                nextColour = Colour.opposite(node.colour)
-                simulatedBoard.set_tile_colour(x, y, nextColour)
+        totalNumSimulations = 0
 
-                h = self.evaluate_node(simulatedBoard, nextColour)
-                remainingMoves = list(node.untriedMoves)
-                childNode = MCTSNode(
-                    move=Move(x, y),
-                    parent=node,
-                    colour=nextColour,
-                    untriedMoves=remainingMoves,
-                    heuristic=h,
-                )
-                node.children.append(childNode)
-                node = childNode
-
-            # simulation
-            last_move = (node.move.x, node.move.y) if node.move is not None else None
-            winner = self.simulatePlayout(
-                simulatedBoard, Colour.opposite(node.colour), last_move=last_move
-            )
-            #could try to increment by less for longer games
-            winner = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour))
-            #backpropagation
-            while node is not None:
-                node.visits += 1
-                if winner == node.colour:
-                    node.wins += 1
-                node = node.parent
-            numSimulations += 1
+        with futures.ThreadPoolExecutor(max_workers=self.numCores) as executor:
+            sims = [executor.submit(self.simulationBody, timeLimit=moveStartTime + self.timePerMove, board=board) for _ in range(self.numCores)]
+            for future in futures.as_completed(sims):
+                totalNumSimulations += future.result()
+        
         #saves num of simulations to a log
         with open("simulations.log", "a") as f:
-            f.write(f"Turn: {turn}, Simulations: {numSimulations}, Time: {time() - moveStartTime}\n")
+            f.write(f"Turn: {turn}, Simulations: {totalNumSimulations}, Cores: {self.numCores}, Time: {time() - moveStartTime}\n")
 
         if not self.rootNode.children:
             x,y = self.emptyCells.pop()
@@ -142,6 +111,48 @@ class MCTSAgent(AgentBase):
         self.emptyCells.discard((bestMove.x, bestMove.y))
         return bestMove
 
+    def simulationBody(self, timeLimit, board):
+        #to count how many simulations ran
+        numSimulations = 0
+        while time() < timeLimit:
+            node = self.rootNode
+            simulatedBoard = self.cloneBoardState(board)
+            #selection
+            while node.isFullyExplored() and node.children:
+                node = node.selectBestChild()
+                simulatedBoard.set_tile_colour(node.move.x, node.move.y, node.colour)
+            #expansion
+            with self.lock:
+                if node.untriedMoves and not simulatedBoard.has_ended(Colour.RED) and not simulatedBoard.has_ended(Colour.BLUE):
+                    x, y = node.untriedMoves.pop()
+                    nextColour = Colour.opposite(node.colour)
+                    simulatedBoard.set_tile_colour(x, y, nextColour)
+
+                    h = self.evaluate_node(simulatedBoard, nextColour)
+                    remainingMoves = list(node.untriedMoves)
+                    childNode = MCTSNode(
+                        move=Move(x, y),
+                        parent=node,
+                        colour=nextColour,
+                        untriedMoves=remainingMoves,
+                        heuristic=h,
+                    )
+                    node.children.append(childNode)
+                    node = childNode
+
+            #simulation
+            last_move = (node.move.x, node.move.y) if node.move is not None else None
+            #could try to increment by less for longer games
+            winner = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour), last_move=last_move)
+            #backpropagation
+            while node is not None:
+                node.visits += 1
+                if winner == node.colour:
+                    node.wins += 1
+                node = node.parent
+            numSimulations += 1
+        return numSimulations
+    
     #should do some benchmarking on this, could probably improve it
     def cloneBoardState(self, board: Board) -> Board:
         newBoard = Board(board_size=11)
@@ -160,20 +171,10 @@ class MCTSAgent(AgentBase):
         last_move: tuple[int, int] | None,
         colour: Colour,
     ) -> tuple[int, int]:
-        return choice(tuple(empty_cells))
-
-    def pick_rollout_move(
-        self,
-        board: Board,
-        empty_cells: set[tuple[int, int]],
-        last_move: tuple[int, int] | None,
-        colour: Colour,
-    ) -> tuple[int, int]:
         """Default: pure random rollout."""
         return choice(tuple(empty_cells))
 
-    def simulatePlayout(
-    self, board: Board, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
+    def simulatePlayout(self, board: Board, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
         if board.has_ended(Colour.RED):
             return Colour.RED
         if board.has_ended(Colour.BLUE):
