@@ -7,6 +7,7 @@ from src.Board import Board
 from src.Colour import Colour
 from src.Move import Move
 from agents.Group053.MCTSNode import MCTSNode
+from agents.Group053.Tactics import win_move
 from agents.Group053.Heuristic import evaluate_board, rollout_policy
 
 #note should split up main body into more methods
@@ -59,6 +60,14 @@ class MCTSAgent(AgentBase):
                     untriedMoves=list(self.emptyCells)
                 )
                 return Move(-1, -1)
+
+        result = win_move(board, self.colour)
+        if result != None:
+            x, y = result
+            self.emptyCells.discard((x,y))
+            self.rootNode = None
+            return Move(x,y)
+
         #handles if opponent swapped
         if opp_move.x == -1 and opp_move.y == -1:
             self.rootNode = None
