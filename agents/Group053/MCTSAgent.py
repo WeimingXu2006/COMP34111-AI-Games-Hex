@@ -8,6 +8,7 @@ from src.Colour import Colour
 from src.Move import Move
 from agents.Group053.MCTSNode import MCTSNode
 from agents.Group053.Tactics import win_move
+from agents.Group053.Tactics import win_move, get_empty_cells
 from agents.Group053.Heuristic import evaluate_board, rollout_policy
 
 #note should split up main body into more methods
@@ -138,7 +139,8 @@ class MCTSAgent(AgentBase):
                     simulatedBoard.set_tile_colour(x, y, nextColour)
 
                     h = self.evaluate_node(simulatedBoard, nextColour)
-                    remainingMoves = list(node.untriedMoves)
+                    remainingMoves = get_empty_cells(simulatedBoard)
+                    #remainingMoves = list(node.untriedMoves) #bug
                     childNode = MCTSNode(
                         move=Move(x, y),
                         parent=node,
