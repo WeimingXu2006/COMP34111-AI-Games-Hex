@@ -4,9 +4,13 @@ import random
 from src.Board import Board
 from src.Colour import Colour
 from src.Tile import Tile
+from agents.Group053.Board import CustomBoard
 
 SIZE = 11
-
+CELLS = SIZE * SIZE
+EMPTY = 0
+RED = 1
+BLUE = 2
 
 def in_bounds(x: int, y: int) -> bool:
     return 0 <= x < SIZE and 0 <= y < SIZE
@@ -15,7 +19,7 @@ def in_bounds(x: int, y: int) -> bool:
 
 # Rollout Strategy
 def bridge_defense_move(
-    board: Board, last_move: tuple[int, int] | None, colour: Colour
+    board: CustomBoard, last_move: tuple[int, int] | None, colour: Colour
 ) -> tuple[int, int] | None:
     """
     If the opponent's last_move intruded on one of `colour`'s 2-bridges,
@@ -25,7 +29,10 @@ def bridge_defense_move(
         return None
 
     x, y = last_move
-    tiles = board.tiles
+    if colour == Colour.RED:
+        target = RED
+    elif colour == Colour.BLUE:
+        target = BLUE
     dx = Tile.I_DISPLACEMENTS
     dy = Tile.J_DISPLACEMENTS
 
@@ -36,16 +43,16 @@ def bridge_defense_move(
 
         if in_bounds(x1, y1) and in_bounds(xm, ym) and in_bounds(x2, y2):
             if (
-                tiles[x1][y1].colour == colour
-                and tiles[x2][y2].colour == colour
-                and tiles[xm][ym].colour is None
+                board.getCellColour(x1, y1) == target
+                and board.getCellColour(x2, y2) == target
+                and board.getCellColour(xm, ym) == EMPTY
             ):
                 return (xm, ym)
     return None
 
 
 def rollout_policy(
-    board: Board,
+    board: CustomBoard,
     empty_cells: set[tuple[int, int]],
     last_move: tuple[int, int] | None,
     colour: Colour,
@@ -57,23 +64,27 @@ def rollout_policy(
     return random.choice(tuple(empty_cells))
 
 # Static evaluation using 0-1 BFS Shortest Path
-def shortest_path_distance(board: Board, colour: Colour) -> int:
+def shortest_path_distance(board: CustomBoard, colour: Colour) -> int:
     """
     Minimum number of empty tiles `colour` needs to connect its two edges.
     """
     dist = [[999] * SIZE for _ in range(SIZE)]
     dq = deque()
-    tiles = board.tiles
     dx = Tile.I_DISPLACEMENTS
     dy = Tile.J_DISPLACEMENTS
 
+    if colour == Colour.RED:
+        target = RED
+    elif colour == Colour.BLUE:
+        target = BLUE
+
     for i in range(SIZE):
-        x, y = (0, i) if colour == Colour.RED else (i, 0)
-        cell_colour = tiles[x][y].colour
-        if cell_colour == colour:
+        x, y = (0, i) if target == RED else (i, 0)
+        cell_colour = board.getCellColour(x, y)
+        if cell_colour == target:
             dist[x][y] = 0
             dq.appendleft((x, y))
-        elif cell_colour is None:
+        elif cell_colour == EMPTY:
             dist[x][y] = 1
             dq.append((x, y))
 
@@ -81,8 +92,8 @@ def shortest_path_distance(board: Board, colour: Colour) -> int:
         x, y = dq.popleft()
         d = dist[x][y]
 
-        if (colour == Colour.RED and x == SIZE - 1) or (
-            colour == Colour.BLUE and y == SIZE - 1
+        if (target == RED and x == SIZE - 1) or (
+            target == BLUE and y == SIZE - 1
         ):
             return d
 
@@ -90,12 +101,12 @@ def shortest_path_distance(board: Board, colour: Colour) -> int:
             nx, ny = x + dx[idx], y + dy[idx]
             if not in_bounds(nx, ny):
                 continue
-            cell_colour = tiles[nx][ny].colour
-            if cell_colour == colour:
+            cell_colour = board.getCellColour(nx, ny)
+            if cell_colour == target:
                 if d < dist[nx][ny]:
                     dist[nx][ny] = d
                     dq.appendleft((nx, ny))
-            elif cell_colour is None:
+            elif cell_colour == EMPTY:
                 if d + 1 < dist[nx][ny]:
                     dist[nx][ny] = d + 1
                     dq.append((nx, ny))
@@ -103,7 +114,7 @@ def shortest_path_distance(board: Board, colour: Colour) -> int:
     return 999
 
 
-def evaluate_board(board: Board, colour: Colour) -> float:
+def evaluate_board(board: CustomBoard, colour: Colour) -> float:
     """Returns a heuristic score in [0.0, 1.0] from `colour`'s perspective."""
     opp = Colour.opposite(colour)
     my_dist = shortest_path_distance(board, colour)

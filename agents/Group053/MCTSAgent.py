@@ -10,6 +10,7 @@ from agents.Group053.MCTSNode import MCTSNode
 from agents.Group053.Tactics import win_move
 from agents.Group053.Tactics import win_move, get_empty_cells
 from agents.Group053.Heuristic import evaluate_board, rollout_policy
+from agents.Group053.Board import CustomBoard
 
 #note should split up main body into more methods
 
@@ -61,8 +62,11 @@ class MCTSAgent(AgentBase):
                     untriedMoves=list(self.emptyCells)
                 )
                 return Move(-1, -1)
+            
+        simulatedBoard = CustomBoard()
+        simulatedBoard.populateFromBoard(board)
 
-        result = win_move(board, self.colour)
+        result = win_move(simulatedBoard, self.colour)
         if result != None:
             x, y = result
             self.emptyCells.discard((x,y))
@@ -100,7 +104,7 @@ class MCTSAgent(AgentBase):
         totalNumSimulations = 0
 
         with futures.ThreadPoolExecutor(max_workers=self.numCores) as executor:
-            sims = [executor.submit(self.simulationBody, timeLimit=moveStartTime + self.timePerMove, board=board) for _ in range(self.numCores)]
+            sims = [executor.submit(self.simulationBody, timeLimit=moveStartTime + self.timePerMove, board=simulatedBoard) for _ in range(self.numCores)]
             for future in futures.as_completed(sims):
                 totalNumSimulations += future.result()
         
@@ -121,26 +125,26 @@ class MCTSAgent(AgentBase):
         self.emptyCells.discard((bestMove.x, bestMove.y))
         return bestMove
 
-    def simulationBody(self, timeLimit, board):
+    def simulationBody(self, timeLimit: int, board: CustomBoard) -> int:
         #to count how many simulations ran
         numSimulations = 0
         while time() < timeLimit:
             node = self.rootNode
-            simulatedBoard = self.cloneBoardState(board)
+            simulatedBoard = board.cloneBoard()
             #selection
-            while node.isFullyExplored() and node.children:
-                node = node.selectBestChild()
-                simulatedBoard.set_tile_colour(node.move.x, node.move.y, node.colour)
+            with self.lock:
+                while node.isFullyExplored() and node.children:
+                    node = node.selectBestChild()
+                    simulatedBoard.setTileColour(node.move.x, node.move.y, node.colour)
             #expansion
             with self.lock:
-                if node.untriedMoves and not simulatedBoard.has_ended(Colour.RED) and not simulatedBoard.has_ended(Colour.BLUE):
+                if node.untriedMoves and not simulatedBoard.hasWon(Colour.RED) and not simulatedBoard.hasWon(Colour.BLUE):
                     x, y = node.untriedMoves.pop()
                     nextColour = Colour.opposite(node.colour)
-                    simulatedBoard.set_tile_colour(x, y, nextColour)
+                    simulatedBoard.setTileColour(x, y, nextColour)
 
                     h = self.evaluate_node(simulatedBoard, nextColour)
-                    remainingMoves = get_empty_cells(simulatedBoard)
-                    #remainingMoves = list(node.untriedMoves) #bug
+                    remainingMoves = list(node.untriedMoves)
                     childNode = MCTSNode(
                         move=Move(x, y),
                         parent=node,
@@ -156,15 +160,17 @@ class MCTSAgent(AgentBase):
             #could try to increment by less for longer games
             winner = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour), last_move=last_move)
             #backpropagation
-            while node is not None:
-                node.visits += 1
-                if winner == node.colour:
-                    node.wins += 1
-                node = node.parent
+            with self.lock:
+                while node is not None:
+                    node.visits += 1
+                    if winner == node.colour:
+                        node.wins += 1
+                    node = node.parent
             numSimulations += 1
         return numSimulations
     
     #should do some benchmarking on this, could probably improve it
+    #no longer need can remove
     def cloneBoardState(self, board: Board) -> Board:
         newBoard = Board(board_size=11)
         for i in range(11):
@@ -172,12 +178,12 @@ class MCTSAgent(AgentBase):
                 newBoard.tiles[i][j].colour = board.tiles[i][j].colour
         return newBoard
 
-    def evaluate_node(self, board: Board, colour: Colour) -> float:
+    def evaluate_node(self, board: CustomBoard, colour: Colour) -> float:
         return 0.5
 
     def pick_rollout_move(
         self,
-        board: Board,
+        board: CustomBoard,
         empty_cells: set[tuple[int, int]],
         last_move: tuple[int, int] | None,
         colour: Colour,
@@ -185,25 +191,20 @@ class MCTSAgent(AgentBase):
         """Default: pure random rollout."""
         return choice(tuple(empty_cells))
 
-    def simulatePlayout(self, board: Board, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
-        if board.has_ended(Colour.RED):
+    def simulatePlayout(self, board: CustomBoard, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
+        if board.hasWon(Colour.RED):
             return Colour.RED
-        if board.has_ended(Colour.BLUE):
+        if board.hasWon(Colour.BLUE):
             return Colour.BLUE
 
-        emptyCells = {
-            (tile.x, tile.y)
-            for row in board.tiles
-            for tile in row
-            if tile.colour is None
-        }
+        emptyCells = board.getEmptyCells()
 
         colour = startColour
         while emptyCells:
             x, y = self.pick_rollout_move(board, emptyCells, last_move, colour)
             emptyCells.remove((x, y))
-            board.set_tile_colour(x, y, colour)
+            board.setTileColour(x, y, colour)
             last_move = (x, y)
             colour = Colour.opposite(colour)
 
-        return Colour.RED if board.has_ended(Colour.RED) else Colour.BLUE
+        return Colour.RED if board.hasWon(Colour.RED) else Colour.BLUE
