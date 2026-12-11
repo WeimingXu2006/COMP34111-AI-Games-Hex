@@ -12,6 +12,10 @@ CELLS = SIZE * SIZE
 EMPTY = 0
 RED = 1
 BLUE = 2
+MAX_CACHE_SIZE = 200000
+_TWO_DIST_CACHE: dict[int, float] = {}
+_BFS_CACHE: dict[int, float] = {}
+CACHE_STATS = {"hits": 0, "misses": 0}
 
 def in_bounds(x: int, y: int) -> bool:
     return 0 <= x < SIZE and 0 <= y < SIZE
@@ -64,13 +68,14 @@ def rollout_policy(
         return save
     return random.choice(tuple(empty_cells))
 
-def _build_empty_graph(board: Board, colour: Colour):
+def _build_empty_graph(board: CustomBoard, colour: Colour):
     """
     Precomputes friendly stone components so empty cells connected through
     friendly stones are treated as direct neighbors (0-cost).
     Returns: (already_won, start_cells, end_cells, empty_neighbors)
     """
-    tiles = board.tiles
+    grid = board.grid
+    target = RED if colour == Colour.RED else BLUE
     dx = Tile.I_DISPLACEMENTS
     dy = Tile.J_DISPLACEMENTS
 
@@ -82,7 +87,7 @@ def _build_empty_graph(board: Board, colour: Colour):
     cid = 0
     for x in range(SIZE):
         for y in range(SIZE):
-            if tiles[x][y].colour == colour and comp_id[x][y] == -1:
+            if grid[x * SIZE + y] == target and comp_id[x][y] == -1:
                 stack = [(x, y)]
                 comp_id[x][y] = cid
                 border_empty = set()
@@ -91,20 +96,20 @@ def _build_empty_graph(board: Board, colour: Colour):
 
                 while stack:
                     cx, cy = stack.pop()
-                    if (colour == Colour.RED and cx == 0) or (colour == Colour.BLUE and cy == 0):
+                    if (target == RED and cx == 0) or (target == BLUE and cy == 0):
                         t_start = True
-                    if (colour == Colour.RED and cx == SIZE - 1) or (colour == Colour.BLUE and cy == SIZE - 1):
+                    if (target == RED and cx == SIZE - 1) or (target == BLUE and cy == SIZE - 1):
                         t_end = True
 
                     for i in range(6):
                         nx, ny = cx + dx[i], cy + dy[i]
                         if not in_bounds(nx, ny):
                             continue
-                        nc = tiles[nx][ny].colour
-                        if nc == colour and comp_id[nx][ny] == -1:
+                        nc = grid[nx * SIZE + ny]
+                        if nc == target and comp_id[nx][ny] == -1:
                             comp_id[nx][ny] = cid
                             stack.append((nx, ny))
-                        elif nc is None:
+                        elif nc == EMPTY:
                             border_empty.add((nx, ny))
 
                 if t_start and t_end:
@@ -121,24 +126,24 @@ def _build_empty_graph(board: Board, colour: Colour):
 
     for x in range(SIZE):
         for y in range(SIZE):
-            if tiles[x][y].colour is not None:
+            if grid[x * SIZE + y] != EMPTY:
                 continue
             pos = (x, y)
             nbrs = set()
 
-            if (colour == Colour.RED and x == 0) or (colour == Colour.BLUE and y == 0):
+            if (target == RED and x == 0) or (target == BLUE and y == 0):
                 start_cells.add(pos)
-            if (colour == Colour.RED and x == SIZE - 1) or (colour == Colour.BLUE and y == SIZE - 1):
+            if (target == RED and x == SIZE - 1) or (target == BLUE and y == SIZE - 1):
                 end_cells.add(pos)
 
             for i in range(6):
                 nx, ny = x + dx[i], y + dy[i]
                 if not in_bounds(nx, ny):
                     continue
-                nc = tiles[nx][ny].colour
-                if nc is None:
+                nc = grid[nx * SIZE + ny]
+                if nc == EMPTY:
                     nbrs.add((nx, ny))
-                elif nc == colour:
+                elif nc == target:
                     c = comp_id[nx][ny]
                     nbrs.update(comp_empty[c])
                     if comp_touches_start[c]:
@@ -251,29 +256,53 @@ def shortest_path_distance(board: CustomBoard, colour: Colour) -> int:
 
 
 def evaluate_board(board: CustomBoard, colour: Colour) -> float:
-    """Returns a heuristic score in [0.0, 1.0] from `colour`'s perspective."""
-    opp = Colour.opposite(colour)
-    my_dist = shortest_path_distance(board, colour)
-    opp_dist = shortest_path_distance(board, opp)
+    """Returns a cached heuristic score in [0.0, 1.0] using 0-1 BFS."""
+    h = board.zobrist_hash
+    red_score = _BFS_CACHE.get(h)
 
-    if my_dist == 0:
-        return 1.0
-    if opp_dist == 0:
-        return 0.0
+    if red_score is not None:
+        CACHE_STATS["hits"] += 1
+        return red_score if colour == Colour.RED else 1.0 - red_score
 
-    diff = opp_dist - my_dist
-    return 1.0 / (1.0 + math.exp(-0.5 * diff))
+    CACHE_STATS["misses"] += 1
+    red_dist = shortest_path_distance(board, Colour.RED)
+    blue_dist = shortest_path_distance(board, Colour.BLUE)
 
-def evaluate_two_distance(board: Board, colour: Colour) -> float:
-    """Returns a heuristic score in [0.0, 1.0] using Two-Way Two-Distance."""
-    opp = Colour.opposite(colour)
-    my_dist = two_distance_score(board, colour)
-    opp_dist = two_distance_score(board, opp)
+    if red_dist == 0:
+        red_score = 1.0
+    elif blue_dist == 0:
+        red_score = 0.0
+    else:
+        red_score = 1.0 / (1.0 + math.exp(-0.5 * (blue_dist - red_dist)))
 
-    if my_dist == 0:
-        return 1.0
-    if opp_dist == 0:
-        return 0.0
+    if len(_BFS_CACHE) >= MAX_CACHE_SIZE:
+        _BFS_CACHE.clear()
+    _BFS_CACHE[h] = red_score
 
-    diff = opp_dist - my_dist
-    return 1.0 / (1.0 + math.exp(-0.5 * diff))
+    return red_score if colour == Colour.RED else 1.0 - red_score
+
+def evaluate_two_distance(board: CustomBoard, colour: Colour) -> float:
+    """Returns a cached heuristic score in [0.0, 1.0] using Two-Way Two-Distance."""
+    h = board.zobrist_hash
+    red_score = _TWO_DIST_CACHE.get(h)
+
+    if red_score is not None:
+        CACHE_STATS["hits"] += 1
+        return red_score if colour == Colour.RED else 1.0 - red_score
+
+    CACHE_STATS["misses"] += 1
+    red_dist = two_distance_score(board, Colour.RED)
+    blue_dist = two_distance_score(board, Colour.BLUE)
+
+    if red_dist == 0:
+        red_score = 1.0
+    elif blue_dist == 0:
+        red_score = 0.0
+    else:
+        red_score = 1.0 / (1.0 + math.exp(-0.5 * (blue_dist - red_dist)))
+
+    if len(_TWO_DIST_CACHE) >= MAX_CACHE_SIZE:
+        _TWO_DIST_CACHE.clear()
+    _TWO_DIST_CACHE[h] = red_score
+
+    return red_score if colour == Colour.RED else 1.0 - red_score

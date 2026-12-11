@@ -1,3 +1,4 @@
+import random
 from src.Board import Board
 from src.Tile import Tile
 from src.Colour import Colour
@@ -13,6 +14,15 @@ BOTTOM = CELLS + 2
 LEFT = CELLS + 3
 RIGHT = CELLS + 4
 
+# --- Zobrist hashing ---
+
+_rng = random.Random(42)
+
+ZOBRIST_TABLE: list[list[int]] = [
+    [0, _rng.getrandbits(64), _rng.getrandbits(64)] for _ in range(CELLS)
+]
+# -----------------------
+
 NEIGHBOR_OFFSETS: list[list[int]] = []
 for x in range(SIZE):
     for y in range(SIZE):
@@ -24,35 +34,49 @@ for x in range(SIZE):
         NEIGHBOR_OFFSETS.append(offs)
 
 class CustomBoard:
-    def __init__(self, grid: list[int] | None = None):
-        if grid:
+    def __init__(self, grid: list[int] | None = None, zobrist_hash: int = 0):
+        if grid is not None:
             self.grid = grid
+            self.zobrist_hash = zobrist_hash
         else:
-            self.grid = [EMPTY] * (SIZE * SIZE)
+            self.grid = [EMPTY] * CELLS
+            self.zobrist_hash = 0
 
     def populateFromBoard(self, board: Board) -> None:
         tiles = board.tiles
+        h = 0
         for x in range(SIZE):
             row = tiles[x]
             offset = x * SIZE
             for y in range(SIZE):
+                idx = offset + y
                 cellColour = row[y].colour
                 if cellColour == Colour.RED:
-                    self.grid[offset + y] = RED
+                    self.grid[idx] = RED
+                    h ^= ZOBRIST_TABLE[idx][RED]
                 elif cellColour == Colour.BLUE:
-                    self.grid[offset + y] = BLUE
+                    self.grid[idx] = BLUE
+                    h ^= ZOBRIST_TABLE[idx][BLUE]
+                else:
+                    self.grid[idx] = EMPTY
+        self.zobrist_hash = h
 
     def cloneBoard(self) -> "CustomBoard":
-        return CustomBoard(self.grid[:])
+        return CustomBoard(self.grid[:], self.zobrist_hash)
 
     def setTileColour(self, x: int, y: int, colour: Colour | None) -> None:
         index = x * SIZE + y
-        if colour == None:
-            self.grid[index] = EMPTY
+        old_val = self.grid[index]
+        if colour is None:
+            new_val = EMPTY
         elif colour == Colour.RED:
-            self.grid[index] = RED
-        elif colour == Colour.BLUE:
-            self.grid[index] = BLUE
+            new_val = RED
+        else:
+            new_val = BLUE
+
+        if old_val != new_val:
+            self.zobrist_hash ^= ZOBRIST_TABLE[index][old_val] ^ ZOBRIST_TABLE[index][new_val]
+            self.grid[index] = new_val
 
     def hasWon(self, colour: Colour) -> bool:
         uf = UnionFind(CELLS + 5)

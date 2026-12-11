@@ -9,7 +9,7 @@ from src.Move import Move
 from agents.Group053.MCTSNode import MCTSNode
 from agents.Group053.Tactics import win_move
 from agents.Group053.Tactics import win_move, get_empty_cells
-from agents.Group053.Heuristic import evaluate_board, rollout_policy
+from agents.Group053.Heuristic import evaluate_board, rollout_policy, CACHE_STATS
 from agents.Group053.Board import CustomBoard
 
 #note should split up main body into more methods
@@ -30,7 +30,9 @@ class MCTSAgent(AgentBase):
         self.emptyCells = {(x, y) for x in range(0, 11) for y in range(0, 11)}
         #need to find a good value for timePerMove
         #could maybe have it change as the game progresses
-        self.timePerMove = 3.0
+        self.remainingTime = 290.0 # 10s buffer just in case
+        self.minMoveTime = 0.5
+        self.maxMoveTime = 10.0
         self.rootNode: MCTSNode | None = None
         self.startMove = Move(1, 2)
         self.numCores = 4
@@ -103,15 +105,21 @@ class MCTSAgent(AgentBase):
 
         totalNumSimulations = 0
 
+        moveBudget = self.get_move_budget(turn)
+
         with futures.ThreadPoolExecutor(max_workers=self.numCores) as executor:
-            sims = [executor.submit(self.simulationBody, timeLimit=moveStartTime + self.timePerMove, board=simulatedBoard) for _ in range(self.numCores)]
+            sims = [executor.submit(self.simulationBody, timeLimit=moveStartTime + moveBudget, board=simulatedBoard) for _ in range(self.numCores)]
             for future in futures.as_completed(sims):
                 totalNumSimulations += future.result()
         
         #saves num of simulations to a log
         with open("simulations.log", "a") as f:
-            f.write(f"Turn: {turn}, Simulations: {totalNumSimulations}, Cores: {self.numCores}, Time: {time() - moveStartTime}\n")
-
+            total = CACHE_STATS["hits"] + CACHE_STATS["misses"]
+            hit_rate = (CACHE_STATS["hits"] / total * 100) if total else 0.0
+            f.write(
+                f"Turn: {turn}, Simulations: {totalNumSimulations}, Cores: {self.numCores}, "
+                f"CacheHitRate: {hit_rate:.1f}%, Time: {time() - moveStartTime:.2f}s\n"
+            )
         if not self.rootNode.children:
             x,y = self.emptyCells.pop()
             self.rootNode = None
@@ -123,6 +131,7 @@ class MCTSAgent(AgentBase):
         self.rootNode = bestNode
         self.rootNode.parent = None
         self.emptyCells.discard((bestMove.x, bestMove.y))
+        self.remainingTime = max(0.0, self.remainingTime - (time() - moveStartTime))
         return bestMove
 
     def simulationBody(self, timeLimit: int, board: CustomBoard) -> int:
@@ -144,7 +153,7 @@ class MCTSAgent(AgentBase):
                     simulatedBoard.setTileColour(x, y, nextColour)
 
                     h = self.evaluate_node(simulatedBoard, nextColour)
-                    remainingMoves = list(node.untriedMoves)
+                    remainingMoves = simulatedBoard.getEmptyCells()
                     childNode = MCTSNode(
                         move=Move(x, y),
                         parent=node,
@@ -169,14 +178,20 @@ class MCTSAgent(AgentBase):
             numSimulations += 1
         return numSimulations
     
-    #should do some benchmarking on this, could probably improve it
-    #no longer need can remove
-    def cloneBoardState(self, board: Board) -> Board:
-        newBoard = Board(board_size=11)
-        for i in range(11):
-            for j in range(11):
-                newBoard.tiles[i][j].colour = board.tiles[i][j].colour
-        return newBoard
+    def get_move_budget(self, turn: int) -> float:
+        # Estimate remaining moves for our side
+        est_moves_left = max(8, len(self.emptyCells) // 3)
+        base_budget = self.remainingTime / est_moves_left
+
+        # Spend more in the early/midgame, less in the endgame
+        if turn <= 25:
+            budget = base_budget * 1.25
+        else:
+            budget = base_budget * 0.85
+
+        # Never spend more than 20% of what's left on a single move
+        safe_cap = min(self.maxMoveTime, self.remainingTime * 0.2)
+        return max(self.minMoveTime, min(budget, safe_cap))
 
     def evaluate_node(self, board: CustomBoard, colour: Colour) -> float:
         return 0.5
@@ -197,7 +212,7 @@ class MCTSAgent(AgentBase):
         if board.hasWon(Colour.BLUE):
             return Colour.BLUE
 
-        emptyCells = board.getEmptyCells()
+        emptyCells = set(board.getEmptyCells()) # use set for faster removals
 
         colour = startColour
         while emptyCells:

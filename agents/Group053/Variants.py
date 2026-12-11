@@ -19,7 +19,7 @@ class BridgeOnlyMCTS(MCTSAgent):
         return rollout_policy(board, empty_cells, last_move, colour)
 
 
-class BridgeAndBFSMCTS(MCTSAgent):
+class BFSMCTS(MCTSAgent):
     """Save the bridge rollouts + 0-1 BFS progressive bias."""
     def evaluate_node(self, board, colour):
         return evaluate_board(board, colour)
@@ -32,5 +32,15 @@ class TwoDistanceMCTS(MCTSAgent):
     def evaluate_node(self, board, colour):
         return evaluate_two_distance(board, colour)
 
+    def pick_rollout_move(self, board, empty_cells, last_move, colour):
+        return rollout_policy(board, empty_cells, last_move, colour)
+
+class TwoDistanceFallback(MCTSAgent):
+    """Two Way Two Distance that falls back to BFS when time is low."""
+    def evaluate_node(self, board, colour):
+        if self.remainingTime < 45.0:
+            return evaluate_board(board, colour)
+        return evaluate_two_distance(board, colour)
+    
     def pick_rollout_move(self, board, empty_cells, last_move, colour):
         return rollout_policy(board, empty_cells, last_move, colour)
