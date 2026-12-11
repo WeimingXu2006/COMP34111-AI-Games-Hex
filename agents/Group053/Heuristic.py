@@ -1,6 +1,7 @@
 from collections import deque
 import math
 import random
+import heapq
 from src.Board import Board
 from src.Colour import Colour
 from src.Tile import Tile
@@ -63,6 +64,141 @@ def rollout_policy(
         return save
     return random.choice(tuple(empty_cells))
 
+def _build_empty_graph(board: Board, colour: Colour):
+    """
+    Precomputes friendly stone components so empty cells connected through
+    friendly stones are treated as direct neighbors (0-cost).
+    Returns: (already_won, start_cells, end_cells, empty_neighbors)
+    """
+    tiles = board.tiles
+    dx = Tile.I_DISPLACEMENTS
+    dy = Tile.J_DISPLACEMENTS
+
+    comp_id = [[-1] * SIZE for _ in range(SIZE)]
+    comp_empty: list[set[tuple[int, int]]] = []
+    comp_touches_start: list[bool] = []
+    comp_touches_end: list[bool] = []
+
+    cid = 0
+    for x in range(SIZE):
+        for y in range(SIZE):
+            if tiles[x][y].colour == colour and comp_id[x][y] == -1:
+                stack = [(x, y)]
+                comp_id[x][y] = cid
+                border_empty = set()
+                t_start = False
+                t_end = False
+
+                while stack:
+                    cx, cy = stack.pop()
+                    if (colour == Colour.RED and cx == 0) or (colour == Colour.BLUE and cy == 0):
+                        t_start = True
+                    if (colour == Colour.RED and cx == SIZE - 1) or (colour == Colour.BLUE and cy == SIZE - 1):
+                        t_end = True
+
+                    for i in range(6):
+                        nx, ny = cx + dx[i], cy + dy[i]
+                        if not in_bounds(nx, ny):
+                            continue
+                        nc = tiles[nx][ny].colour
+                        if nc == colour and comp_id[nx][ny] == -1:
+                            comp_id[nx][ny] = cid
+                            stack.append((nx, ny))
+                        elif nc is None:
+                            border_empty.add((nx, ny))
+
+                if t_start and t_end:
+                    return True, set(), set(), {}
+
+                comp_empty.append(border_empty)
+                comp_touches_start.append(t_start)
+                comp_touches_end.append(t_end)
+                cid += 1
+
+    start_cells: set[tuple[int, int]] = set()
+    end_cells: set[tuple[int, int]] = set()
+    empty_neighbors: dict[tuple[int, int], set[tuple[int, int]]] = {}
+
+    for x in range(SIZE):
+        for y in range(SIZE):
+            if tiles[x][y].colour is not None:
+                continue
+            pos = (x, y)
+            nbrs = set()
+
+            if (colour == Colour.RED and x == 0) or (colour == Colour.BLUE and y == 0):
+                start_cells.add(pos)
+            if (colour == Colour.RED and x == SIZE - 1) or (colour == Colour.BLUE and y == SIZE - 1):
+                end_cells.add(pos)
+
+            for i in range(6):
+                nx, ny = x + dx[i], y + dy[i]
+                if not in_bounds(nx, ny):
+                    continue
+                nc = tiles[nx][ny].colour
+                if nc is None:
+                    nbrs.add((nx, ny))
+                elif nc == colour:
+                    c = comp_id[nx][ny]
+                    nbrs.update(comp_empty[c])
+                    if comp_touches_start[c]:
+                        start_cells.add(pos)
+                    if comp_touches_end[c]:
+                        end_cells.add(pos)
+
+            nbrs.discard(pos)
+            empty_neighbors[pos] = nbrs
+
+    return False, start_cells, end_cells, empty_neighbors
+
+def _two_distance_from_edge(
+    seed_cells: set[tuple[int, int]],
+    empty_neighbors: dict[tuple[int, int], set[tuple[int, int]]],
+) -> dict[tuple[int, int], int]:
+    """Dijkstra pass where a cell is finalized only on its 2nd-shortest path."""
+    dist: dict[tuple[int, int], int] = {}
+    seen_count: dict[tuple[int, int], int] = {}
+    pq: list[tuple[int, tuple[int, int]]] = []
+
+    for cell in seed_cells:
+        heapq.heappush(pq, (1, cell))
+
+    while pq:
+        d, cell = heapq.heappop(pq)
+        if cell in dist:
+            continue
+        dist[cell] = d
+
+        for nbr in empty_neighbors[cell]:
+            if nbr in dist:
+                continue
+            count = seen_count.get(nbr, 0) + 1
+            seen_count[nbr] = count
+            if count == 2:
+                heapq.heappush(pq, (d + 1, nbr))
+
+    return dist
+
+def two_distance_score(board: Board, colour: Colour) -> int:
+    """
+    Two-way Two-Distance: runs from both edges and finds the minimum
+    combined potential (d_start + d_end - 1) across all empty cells.
+    """
+    already_won, start_cells, end_cells, empty_neighbors = _build_empty_graph(board, colour)
+    if already_won:
+        return 0
+
+    d_start = _two_distance_from_edge(start_cells, empty_neighbors)
+    d_end = _two_distance_from_edge(end_cells, empty_neighbors)
+
+    best = 999
+    for cell in empty_neighbors:
+        if cell in d_start and cell in d_end:
+            pot = d_start[cell] + d_end[cell] - 1
+            if pot < best:
+                best = pot
+    return best
+
 # Static evaluation using 0-1 BFS Shortest Path
 def shortest_path_distance(board: CustomBoard, colour: Colour) -> int:
     """
@@ -119,6 +255,20 @@ def evaluate_board(board: CustomBoard, colour: Colour) -> float:
     opp = Colour.opposite(colour)
     my_dist = shortest_path_distance(board, colour)
     opp_dist = shortest_path_distance(board, opp)
+
+    if my_dist == 0:
+        return 1.0
+    if opp_dist == 0:
+        return 0.0
+
+    diff = opp_dist - my_dist
+    return 1.0 / (1.0 + math.exp(-0.5 * diff))
+
+def evaluate_two_distance(board: Board, colour: Colour) -> float:
+    """Returns a heuristic score in [0.0, 1.0] using Two-Way Two-Distance."""
+    opp = Colour.opposite(colour)
+    my_dist = two_distance_score(board, colour)
+    opp_dist = two_distance_score(board, opp)
 
     if my_dist == 0:
         return 1.0
