@@ -4,7 +4,7 @@ import subprocess
 import sys
 from datetime import datetime
 
-GAMES_PER_SIDE = 3 
+GAMES_PER_SIDE = 10 
 
 # Format: (Display Name, "module.path ClassName")
 MATCHUPS = [
@@ -23,7 +23,7 @@ OUTPUT_CSV = "benchmark_results.csv"
 
 def run_game(p1_cmd: str, p2_cmd: str) -> tuple[str, float]:
     """Runs a single Hex.py match and returns (winner_colour, duration_sec)."""
-    cmd = [sys.executable, "Hex.py", "-p1", p1_cmd, "-p2", p2_cmd]
+    cmd = [sys.executable, "../../Hex.py", "-p1", p1_cmd, "-p2", p2_cmd]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     output = proc.stdout + "\n" + proc.stderr
 

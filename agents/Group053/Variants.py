@@ -1,5 +1,8 @@
+from random import shuffle
+
 from agents.Group053.MCTSAgent import MCTSAgent
 from agents.Group053.Heuristic import evaluate_board, rollout_policy, evaluate_two_distance
+from src.Colour import Colour
 
 
 "Used for comparing heuristics against each other."
@@ -44,3 +47,17 @@ class TwoDistanceFallback(MCTSAgent):
     
     def pick_rollout_move(self, board, empty_cells, last_move, colour):
         return rollout_policy(board, empty_cells, last_move, colour)
+
+class FasterRandomMCTS(MCTSAgent):
+    def simulatePlayout(self, board, startColour, last_move = None):
+        oppColour = Colour.opposite(startColour)
+        
+        if board.hasWon(oppColour):
+            return (oppColour, True)
+
+        emptyCells = board.getEmptyCells()
+        shuffle(emptyCells)
+        for x, y in emptyCells[:len(emptyCells)//2]:
+            board.setTileColour(x, y, oppColour)
+
+        return (oppColour, False) if board.hasWon(oppColour) else (startColour, False)

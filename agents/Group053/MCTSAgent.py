@@ -132,6 +132,8 @@ class MCTSAgent(AgentBase):
         self.rootNode.parent = None
         self.emptyCells.discard((bestMove.x, bestMove.y))
         self.remainingTime = max(0.0, self.remainingTime - (time() - moveStartTime))
+        with open("simulations.log", "a") as f:
+            f.write(f"Visits: {bestNode.visits}\n")
         return bestMove
 
     def simulationBody(self, timeLimit: int, board: CustomBoard) -> int:
@@ -142,12 +144,12 @@ class MCTSAgent(AgentBase):
             simulatedBoard = board.cloneBoard()
             #selection
             with self.lock:
-                while node.isFullyExplored() and node.children:
+                while node.isFullyExplored() and node.children: 
                     node = node.selectBestChild()
                     simulatedBoard.setTileColour(node.move.x, node.move.y, node.colour)
             #expansion
             with self.lock:
-                if node.untriedMoves and not simulatedBoard.hasWon(Colour.RED) and not simulatedBoard.hasWon(Colour.BLUE):
+                if node.untriedMoves:
                     x, y = node.untriedMoves.pop()
                     nextColour = Colour.opposite(node.colour)
                     simulatedBoard.setTileColour(x, y, nextColour)
@@ -167,10 +169,19 @@ class MCTSAgent(AgentBase):
             #simulation
             last_move = (node.move.x, node.move.y) if node.move is not None else None
             #could try to increment by less for longer games
-            winner = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour), last_move=last_move)
+            winner, isWin = self.simulatePlayout(simulatedBoard, Colour.opposite(node.colour), last_move=last_move)
             #backpropagation
             with self.lock:
+                if isWin:
+                    node.cullSiblings()
+                    with open("culling.log", "a") as f:
+                        f.write(f"{node.move}: is Win\n")
                 while node is not None:
+                    isWin = node.checkChildrenLoss()
+                    if isWin:
+                        node.cullSiblings()
+                        with open("culling.log", "a") as f:
+                            f.write(f"{node.move}: is Win because children are loss\n")
                     node.visits += 1
                     if winner == node.colour:
                         node.wins += 1
@@ -194,7 +205,7 @@ class MCTSAgent(AgentBase):
         return max(self.minMoveTime, min(budget, safe_cap))
 
     def evaluate_node(self, board: CustomBoard, colour: Colour) -> float:
-        return 0.5
+        return 0
 
     def pick_rollout_move(
         self,
@@ -206,11 +217,11 @@ class MCTSAgent(AgentBase):
         """Default: pure random rollout."""
         return choice(tuple(empty_cells))
 
-    def simulatePlayout(self, board: CustomBoard, startColour: Colour, last_move: tuple[int, int] | None = None) -> Colour:
+    def simulatePlayout(self, board: CustomBoard, startColour: Colour, last_move: tuple[int, int] | None = None) -> tuple[Colour, bool]:
         if board.hasWon(Colour.RED):
-            return Colour.RED
+            return (Colour.RED, False)
         if board.hasWon(Colour.BLUE):
-            return Colour.BLUE
+            return (Colour.BLUE, False)
 
         emptyCells = set(board.getEmptyCells()) # use set for faster removals
 
@@ -222,4 +233,4 @@ class MCTSAgent(AgentBase):
             last_move = (x, y)
             colour = Colour.opposite(colour)
 
-        return Colour.RED if board.hasWon(Colour.RED) else Colour.BLUE
+        return (Colour.RED, False) if board.hasWon(Colour.RED) else (Colour.BLUE, False)
