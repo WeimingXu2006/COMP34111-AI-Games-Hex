@@ -44,4 +44,5 @@ class MCTSNode:
     def checkChildrenLoss(self) -> bool:
         if self.isFullyExplored() and all(child.isLoss for child in self.children):
             self.isWin = True
-        return self.isWin
+            return self.isWin
+        return False

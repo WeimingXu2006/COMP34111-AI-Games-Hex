@@ -37,6 +37,8 @@ class MCTSAgent(AgentBase):
         self.startMove = Move(1, 2)
         self.numCores = 4
         self.lock = Lock()
+        self.c = 1.4
+        self.k = 1.0
 
     def make_move(self, turn: int, board: Board, opp_move: Move | None) -> Move:
         moveStartTime = time()
@@ -115,13 +117,13 @@ class MCTSAgent(AgentBase):
                 totalNumSimulations += future.result()
         
         #saves num of simulations to a log
-        with open("simulations.log", "a") as f:
-            total = CACHE_STATS["hits"] + CACHE_STATS["misses"]
-            hit_rate = (CACHE_STATS["hits"] / total * 100) if total else 0.0
-            f.write(
-                f"Turn: {turn}, Simulations: {totalNumSimulations}, Cores: {self.numCores}, "
-                f"CacheHitRate: {hit_rate:.1f}%, Time: {time() - moveStartTime:.2f}s\n"
-            )
+        #with open("simulations.log", "a") as f:
+        #    total = CACHE_STATS["hits"] + CACHE_STATS["misses"]
+        #    hit_rate = (CACHE_STATS["hits"] / total * 100) if total else 0.0
+        #    f.write(
+        #        f"Turn: {turn}, Simulations: {totalNumSimulations}, Cores: {self.numCores}, "
+        #        f"CacheHitRate: {hit_rate:.1f}%, Time: {time() - moveStartTime:.2f}s\n"
+        #    )
         if not self.rootNode.children:
             x,y = self.emptyCells.pop()
             self.rootNode = None
@@ -134,20 +136,22 @@ class MCTSAgent(AgentBase):
         self.rootNode.parent = None
         self.emptyCells.discard((bestMove.x, bestMove.y))
         self.remainingTime = max(0.0, self.remainingTime - (time() - moveStartTime))
-        with open("simulations.log", "a") as f:
-            f.write(f"Visits: {bestNode.visits}\n")
+        #with open("simulations.log", "a") as f:
+        #    f.write(f"Visits: {bestNode.visits}\n")
         return bestMove
 
     def simulationBody(self, timeLimit: int, board: CustomBoard) -> int:
         #to count how many simulations ran
         numSimulations = 0
         while time() < timeLimit:
-            node = self.rootNode
             simulatedBoard = board.cloneBoard()
             #selection
             with self.lock:
+                node = self.rootNode
+                if node.isLoss:
+                    return numSimulations
                 while node.isFullyExplored() and node.children: 
-                    node = node.selectBestChild()
+                    node = node.selectBestChild(c=self.c, k=self.k)
                     simulatedBoard.setTileColour(node.move.x, node.move.y, node.colour)
             #expansion
             with self.lock:
@@ -176,14 +180,14 @@ class MCTSAgent(AgentBase):
             with self.lock:
                 if isWin:
                     node.cullSiblings()
-                    with open("culling.log", "a") as f:
-                        f.write(f"{node.move}: is Win\n")
+                    #with open("culling.log", "a") as f:
+                    #    f.write(f"{node.move}: is Win\n")
                 while node is not None:
                     isWin = node.checkChildrenLoss()
                     if isWin:
                         node.cullSiblings()
-                        with open("culling.log", "a") as f:
-                            f.write(f"{node.move}: is Win because children are loss\n")
+                        #with open("culling.log", "a") as f:
+                        #    f.write(f"{node.move}: is Win because children are all loss\n")
                     node.visits += 1
                     if winner == node.colour:
                         node.wins += 1
@@ -223,10 +227,9 @@ class MCTSAgent(AgentBase):
         return choice(tuple(empty_cells))
 
     def simulatePlayout(self, board: CustomBoard, startColour: Colour, last_move: tuple[int, int] | None = None) -> tuple[Colour, bool]:
-        if board.hasWon(Colour.RED):
-            return (Colour.RED, False)
-        if board.hasWon(Colour.BLUE):
-            return (Colour.BLUE, False)
+        oppColour = Colour.opposite(startColour)                
+        if board.hasWon(oppColour):
+            return (oppColour, True)
 
         emptyCells = set(board.getEmptyCells()) # use set for faster removals
 
