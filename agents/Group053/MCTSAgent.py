@@ -176,14 +176,14 @@ class MCTSAgent(AgentBase):
             with self.lock:
                 if isWin:
                     node.cullSiblings()
-                    with open("culling.log", "a") as f:
-                        f.write(f"{node.move}: is Win\n")
+                    #with open("culling.log", "a") as f:
+                    #    f.write(f"{node.move}: is Win\n")
                 while node is not None:
                     isWin = node.checkChildrenLoss()
                     if isWin:
                         node.cullSiblings()
-                        with open("culling.log", "a") as f:
-                            f.write(f"{node.move}: is Win because children are loss\n")
+                        #with open("culling.log", "a") as f:
+                        #    f.write(f"{node.move}: is Win because children are loss\n")
                     node.visits += 1
                     if winner == node.colour:
                         node.wins += 1
