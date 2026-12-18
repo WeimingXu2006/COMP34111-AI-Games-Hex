@@ -3,6 +3,7 @@ from random import shuffle
 from agents.Group053.MCTSAgent import MCTSAgent
 from agents.Group053.Heuristic import evaluate_board, rollout_policy, evaluate_two_distance
 from src.Colour import Colour
+from agents.Group053.Pruning import prune_moves
 
 
 "Used for comparing heuristics against each other."
@@ -21,7 +22,9 @@ class BridgeOnlyMCTS(MCTSAgent):
     def pick_rollout_move(self, board, empty_cells, last_move, colour):
         return rollout_policy(board, empty_cells, last_move, colour)
 
-
+class PrunedMCTS(BridgeOnlyMCTS):
+    def filter_moves(self,board,moves):
+        return prune_moves(board, moves)
 class BFSMCTS(MCTSAgent):
     """Save the bridge rollouts + 0-1 BFS progressive bias."""
     def evaluate_node(self, board, colour):

@@ -96,7 +96,9 @@ class MCTSAgent(AgentBase):
                 move=opp_move,
                 parent=None,
                 colour=Colour.opposite(self.colour),
-                untriedMoves=list(self.emptyCells)
+                #untriedMoves=list(self.emptyCells)
+                untriedMoves=self.filter_moves(simulatedBoard, list(self.emptyCells))
+
             )
         #could add moves to bypass using mcts
         #e.g. forced win after connecting bridges
@@ -155,7 +157,7 @@ class MCTSAgent(AgentBase):
                     simulatedBoard.setTileColour(x, y, nextColour)
 
                     h = self.evaluate_node(simulatedBoard, nextColour)
-                    remainingMoves = simulatedBoard.getEmptyCells()
+                    remainingMoves = self.filter_moves(simulatedBoard, simulatedBoard.getEmptyCells())
                     childNode = MCTSNode(
                         move=Move(x, y),
                         parent=node,
@@ -203,6 +205,9 @@ class MCTSAgent(AgentBase):
         # Never spend more than 20% of what's left on a single move
         safe_cap = min(self.maxMoveTime, self.remainingTime * 0.2)
         return max(self.minMoveTime, min(budget, safe_cap))
+
+    def filter_moves(self, board, moves):
+        return moves
 
     def evaluate_node(self, board: CustomBoard, colour: Colour) -> float:
         return 0
